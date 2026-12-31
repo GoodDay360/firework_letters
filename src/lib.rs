@@ -14,7 +14,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
-    self, DataPackFilesEvent, EntityJoinLevelEvent, FireworkExplodeEvent, Flow, Hooks, Registrar, RegistrationContext, ServerHost, ServerTickEvent, ServerTickPhase,
+    self, Compound, DataPackFilesEvent, EntityJoinLevelEvent, FireworkExplodeEvent, Flow, Hooks,
+    ItemStack, PrepareItemCraftResultEvent, Registrar, RegistrationContext, ServerHost, ServerTickEvent, ServerTickPhase,
     Tag,
 };
 
@@ -87,6 +88,41 @@ impl Hooks for Mod {
             event.files.push((format!("advancement/{MOD_ID}:recipes/{path}"), unlock(&path).into_bytes()));
             event.files.push((format!("recipe/{MOD_ID}:{path}"), json.into_bytes()));
         }
+        // Rocket + 1 or 2 gunpowder: a placeholder result that `prepare_item_craft_result`
+        // turns into the bigger Letter Firework (or nothing, for any other rocket). Not in the
+        // recipe book: it only means something for a Letter Firework.
+        for extra in 1..=2 {
+            event.files.push((
+                format!("recipe/{MOD_ID}:upsize_{extra}"),
+                upsize_recipe(extra).into_bytes(),
+            ));
+        }
+    }
+
+    fn prepare_item_craft_result(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut PrepareItemCraftResultEvent<'_>,
+    ) {
+        let mut rocket: Option<(&ItemStack, Compound)> = None;
+        let mut gunpowder = 0u8;
+        for stack in event.inputs.iter().flatten() {
+            let Some(nbt) = stack.to_nbt(&*host) else { return };
+            let id = match nbt.get(&"id".into()) {
+                Some(Tag::String(id)) => id.to_string_lossy(),
+                _ => return,
+            };
+            match id.as_str() {
+                "minecraft:gunpowder" => gunpowder += 1,
+                "minecraft:firework_rocket" if rocket.is_none() => rocket = Some((stack, nbt)),
+                _ => return,
+            }
+        }
+        let (Some((stack, nbt)), 1..=2) = (rocket, gunpowder) else {
+            return;
+        };
+        // Our grid: a Letter Firework below size 3 grows, anything else makes nothing.
+        *event.result = upsized(stack, &nbt, gunpowder);
     }
 
     fn entity_join_level(
@@ -213,18 +249,96 @@ fn letter_name(nbt: &mod_api::Compound) -> Option<Letters> {
     let mut text = String::new();
     plain_text(name, &mut text, 0);
     let text: String = text.trim().chars().take(MAX_CHARS).collect();
-    let size = match data.get(&SIZE.into()) {
-        Some(Tag::String(s)) => s.to_string_lossy().parse().unwrap_or(1),
-        Some(Tag::Byte(n)) => *n as u8,
-        Some(Tag::Int(n)) => *n as u8,
-        _ => 1,
-    }
-    .clamp(1, 3);
+    let size = item_size(data);
     (!text.is_empty()).then_some(Letters {
         text,
         flat,
         size,
     })
+}
+
+/// `stack` (a rocket, `nbt` its item NBT) one size up per `extra` gunpowder, or None when it
+/// isn't a Letter Firework or is already size 3. Keeps its name, kind and explosions.
+fn upsized(stack: &ItemStack, nbt: &Compound, extra: u8) -> Option<ItemStack> {
+    let patch = upsize_patch(nbt, extra)?;
+    let mut out = stack.clone();
+    out.set_count(1).ok()?;
+    out.apply_components(&patch).ok()?;
+    Some(out)
+}
+
+/// The component patch that makes the item `nbt` `extra` sizes bigger: its size in
+/// `minecraft:custom_data`, the "Size" lore line and, at size 3, flight duration 3.
+fn upsize_patch(nbt: &Compound, extra: u8) -> Option<Compound> {
+    let Some(Tag::Compound(components)) = nbt.get(&"components".into()) else {
+        return None;
+    };
+    let Some(Tag::Compound(data)) = components.get(&"minecraft:custom_data".into()) else {
+        return None;
+    };
+    data.get(&MARKER.into())?;
+    let size = item_size(data);
+    if size >= 3 {
+        return None;
+    }
+    let size = (size + extra).min(3);
+    let mut patch = Compound::new();
+    let mut data = data.clone();
+    data.insert(SIZE.into(), Tag::String(size.to_string().as_str().into()));
+    patch.insert("minecraft:custom_data".into(), Tag::Compound(data));
+    let line = Tag::Compound(
+        [
+            ("text".into(), Tag::String(format!("Size {size}").as_str().into())),
+            ("color".into(), Tag::String("yellow".into())),
+            ("italic".into(), Tag::Byte(0)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let lore = match components.get(&"minecraft:lore".into()) {
+        Some(Tag::List(lines)) if !lines.is_empty() => {
+            let mut lines = lines.clone();
+            lines[0] = line;
+            lines
+        }
+        _ => vec![line],
+    };
+    patch.insert("minecraft:lore".into(), Tag::List(lore));
+    if let Some(Tag::Compound(fireworks)) = components.get(&"minecraft:fireworks".into()) {
+        let mut fireworks = fireworks.clone();
+        fireworks.insert("flight_duration".into(), Tag::Byte(flight_for(size) as i8));
+        patch.insert("minecraft:fireworks".into(), Tag::Compound(fireworks));
+    }
+    Some(patch)
+}
+
+/// A Letter Firework's size from its `minecraft:custom_data`, 1 to 3.
+fn item_size(data: &Compound) -> u8 {
+    match data.get(&SIZE.into()) {
+        Some(Tag::String(s)) => s.to_string_lossy().parse().unwrap_or(1),
+        Some(Tag::Byte(n)) => *n as u8,
+        Some(Tag::Int(n)) => *n as u8,
+        _ => 1,
+    }
+    .clamp(1, 3)
+}
+
+/// The flight duration for a size: higher at 3 to fit the bigger text.
+fn flight_for(size: u8) -> u8 {
+    if size >= 3 { 3 } else { 2 }
+}
+
+/// Rocket + `extra` gunpowder, shapeless, making a plain rocket the hook replaces.
+fn upsize_recipe(extra: u8) -> String {
+    let gunpowder = vec!["\"minecraft:gunpowder\""; usize::from(extra)].join(", ");
+    format!(
+        r##"{{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": ["minecraft:firework_rocket", {gunpowder}],
+  "result": {{ "id": "minecraft:firework_rocket", "count": 1 }}
+}}"##
+    )
 }
 
 /// The plain text of a text component as NBT: a string, a list, or a compound with `text`
@@ -254,7 +368,7 @@ fn plain_text(tag: &Tag, out: &mut String, depth: usize) {
 /// flight to fit them.
 fn recipe(extra: &str, kind: &str, name: &str, how: &str, size: u8) -> String {
     let gunpowder = vec!["\"minecraft:gunpowder\""; usize::from(size)].join(", ");
-    let flight = if size >= 3 { 3 } else { 2 };
+    let flight = flight_for(size);
     format!(
         r##"{{
   "type": "minecraft:crafting_shapeless",
@@ -396,6 +510,45 @@ mod tests {
         assert_eq!(letter_name(&nbt), Some(letters("2027", false, 3)));
     }
 
+    fn item(components: Vec<(&str, Tag)>) -> Compound {
+        let nbt = rocket(components);
+        let Some(Tag::Compound(item)) = nbt.get(&"FireworksItem".into()).cloned() else {
+            unreachable!()
+        };
+        item
+    }
+
+    #[test]
+    fn gunpowder_upsizes_a_letter_firework() {
+        let data = |size: &str| {
+            (
+                "minecraft:custom_data",
+                compound(vec![
+                    ("firework_letters", Tag::String("flat".into())),
+                    ("size", Tag::String(size.into())),
+                ]),
+            )
+        };
+        let fireworks = ("minecraft:fireworks", compound(vec![("flight_duration", Tag::Byte(2))]));
+        let lore = ("minecraft:lore", Tag::List(vec![Tag::String("Size 1".into()), Tag::String("x".into())]));
+        let patch = upsize_patch(&item(vec![data("1"), fireworks.clone(), lore]), 1).unwrap();
+        let Some(Tag::Compound(d)) = patch.get(&"minecraft:custom_data".into()) else { panic!() };
+        assert_eq!(item_size(d), 2);
+        assert!(matches!(d.get(&"firework_letters".into()), Some(Tag::String(k)) if k.to_string_lossy() == "flat"));
+        let Some(Tag::List(lines)) = patch.get(&"minecraft:lore".into()) else { panic!() };
+        assert_eq!(lines.len(), 2);
+        let mut first = String::new();
+        plain_text(&lines[0], &mut first, 0);
+        assert_eq!(first, "Size 2");
+        // Two gunpowder from size 2 stops at 3, with the higher flight.
+        let patch = upsize_patch(&item(vec![data("2"), fireworks.clone()]), 2).unwrap();
+        let Some(Tag::Compound(f)) = patch.get(&"minecraft:fireworks".into()) else { panic!() };
+        assert!(matches!(f.get(&"flight_duration".into()), Some(Tag::Byte(3))));
+        // Size 3 and plain rockets don't grow.
+        assert!(upsize_patch(&item(vec![data("3"), fireworks.clone()]), 1).is_none());
+        assert!(upsize_patch(&item(vec![fireworks]), 1).is_none());
+    }
+
     fn letters(text: &str, flat: bool, size: u8) -> Letters {
         Letters {
             text: text.to_owned(),
@@ -406,6 +559,10 @@ mod tests {
 
     #[test]
     fn pack_files_are_objects() {
+        for extra in 1..=2 {
+            let t = upsize_recipe(extra);
+            assert_eq!(t.matches("gunpowder").count(), usize::from(extra));
+        }
         let all = recipes();
         assert_eq!(all.len(), 6);
         for (path, json) in all {

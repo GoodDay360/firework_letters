@@ -1,6 +1,6 @@
 id = "firework_letters"
 name = "Firework Letters"
-version = "0.1.0"
+version = "0.2.0"
 description = "Craftable Letter Fireworks. Rename one in an anvil (\"2027\", \"HAPPY NEW YEAR\") and the name is written in the sky in particles and sounds when it bursts: upright like a sign (vertical) or flat overhead (horizontal). More gunpowder, bigger letters. Server-side only: vanilla clients can join without the mod."
 authors = ["GoodDay360"]
 license = "MIT"
@@ -12,5 +12,5 @@ side = "server"
 capabilities = ["registries"]
 
 [wasm]
-sha512 = "d8b3220a2e01f7d0016296b90ec84348aa9af286e40131c1982bc464b7b15a5b7a03fcd2d428a785ab888162fd6392f34548ba84c98a41c322aaee0d22f066d8"
+sha512 = "a46c420d3aa940f7026170effac1af9afafd2a53e7b5a4649136fae055e01fef412fb89eaaaac39c812ab939a7188b3fe3233f771396497dbec3a6ccf5b6e11f"
 toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"

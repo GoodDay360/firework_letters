@@ -12,6 +12,8 @@ The mod runs on the server only. Players can join with a vanilla client.
 
    Add more gunpowder for a bigger show, up to 3 in total. 1 gunpowder: normal letters. 2: letters half as big again. 3: letters twice as big, with a higher flight (flight duration 3). With 3 gunpowder the recipe has 5 items, so it needs a crafting table. The item's lore shows its size.
 
+   You can also make a rocket you already have bigger: put one Letter Firework and 1 or 2 gunpowder in any crafting grid, and you get the same rocket 1 or 2 sizes up, with its name and kind kept. Size 3 is the largest.
+
    All 6 recipes are in every player's recipe book from the moment they join.
 2. Rename the rockets in an anvil to what you want written, for example `2027`. Renaming costs 1 level, as it does for any item.
 3. Launch one. It flies like a flight-duration-2 rocket (about 20 to 36 blocks up). When it bursts:
