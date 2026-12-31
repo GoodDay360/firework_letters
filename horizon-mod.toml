@@ -1,0 +1,16 @@
+id = "firework_letters"
+name = "Firework Letters"
+version = "0.1.0"
+description = "Craftable Letter Fireworks. Rename one in an anvil (\"2027\", \"HAPPY NEW YEAR\") and the name is written in the sky in particles and sounds when it bursts: upright like a sign (vertical) or flat overhead (horizontal). More gunpowder, bigger letters. Server-side only: vanilla clients can join without the mod."
+authors = ["GoodDay360"]
+license = "MIT"
+# A wasm mod: Rust in src/, built to mod.wasm by `cargo horizon-mod build --wasm` against the SDK
+# build Cargo.toml pins. Server-side only: the firework is a vanilla rocket with a marker, its
+# recipe comes from a generated data pack, and the letters are vanilla particles.
+api = "0.2"
+side = "server"
+capabilities = ["registries"]
+
+[wasm]
+sha512 = "d8b3220a2e01f7d0016296b90ec84348aa9af286e40131c1982bc464b7b15a5b7a03fcd2d428a785ab888162fd6392f34548ba84c98a41c322aaee0d22f066d8"
+toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"
